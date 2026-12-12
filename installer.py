@@ -314,7 +314,7 @@ def _occupied_action(run, dest, source, rel):
 
 
 def run_uninstall(run, desired) -> int:
-    managed = _managed_links(run)
+    managed = _managed_links(run.dest_root, run.repo_real)
     _report_local_overrides(run)
     refused = _uninstall_refusals(run, desired, managed)
     if refused:
@@ -348,9 +348,68 @@ def _uninstall_actions(run, desired, managed) -> list[tuple]:
     return actions + absent
 
 
-def _managed_links(run) -> set[str]:
-    links = _scan_links(run.dest_root)
-    return {p for p in links if is_managed(p, run.repo_real)}
+def _managed_links(dest_root: Path, repo_real: str) -> set[str]:
+    links = _scan_links(dest_root)
+    return {p for p in links if is_managed(p, repo_real)}
+
+
+def _installed_links(root: Path, config, scope: str) -> set[str]:
+    """This extension's managed links in the given scope, without any output."""
+    repo_real = str(Path(root).resolve())
+    return _managed_links(_dest_root(scope), repo_real)
+
+
+def _uninstall(root: Path, config, args) -> int:
+    """Uninstall with the scope fallback: with --global, the global scope is
+    the target outright; without it, the project scope goes first, and only
+    when the extension is not installed there does the global scope come
+    into play — with a confirmation prompt."""
+    name = config.get("name") or "extension"
+    if args.scope == "global":
+        return _uninstall_scope(root, config, name, "global", args)
+    if _installed_links(root, config, "project"):
+        return _uninstall_scope(root, config, name, "project", args)
+    global_links = sorted(_installed_links(root, config, "global"))
+    if not global_links:
+        return _uninstall_scope(root, config, name, "project", args)
+    return _uninstall_global_with_confirmation(root, config, name, global_links, args)
+
+
+def _uninstall_scope(root, config, name, scope, args) -> int:
+    run = Run(root, _dest_root(scope), name, dry=args.dry_run)
+    return run_uninstall(run, _destinations(root, config, scope))
+
+
+def _uninstall_global_with_confirmation(root, config, name, global_links, args) -> int:
+    if args.dry_run:
+        run = Run(root, _dest_root("global"), name, dry=True)
+        print("dry run: would ask to uninstall these global links:")
+        for path in global_links:
+            print(f"  {os.path.relpath(path, str(run.dest_root))}")
+        return EXIT_OK
+    if not args.yes:
+        if not sys.stdin.isatty():
+            print(
+                "refusing: found only in the global scope; re-run with --yes"
+                " to confirm, or with --global --uninstall to uninstall from"
+                " there without asking",
+                file=sys.stderr,
+            )
+            return EXIT_REFUSED
+        if not _confirm_removal(root, name, global_links):
+            print("aborted; nothing was removed")
+            return EXIT_OK
+    return _uninstall_scope(root, config, name, "global", args)
+
+
+def _confirm_removal(root, name, global_links) -> bool:
+    run = Run(root, _dest_root("global"), name, dry=True)
+    print("found in the global Claude directory; these links would go:")
+    for path in global_links:
+        rel = os.path.relpath(path, str(run.dest_root))
+        print(f"  {rel} -> {os.path.realpath(path)}")
+    answer = input("uninstall from the global scope? [Y/n] ")
+    return answer.strip().lower() in ("", "y", "yes")
 
 
 # --- check mode -------------------------------------------------------------
@@ -437,6 +496,11 @@ def main(extension_root, config, argv=None) -> int:
         help="print what would happen, change nothing",
     )
     parser.add_argument(
+        "--yes", "-y", action="store_true",
+        help="with --uninstall, confirm removing globally-installed links"
+             " without prompting",
+    )
+    parser.add_argument(
         "--no-prune", action="store_true",
         help="skip removing stale managed links on install",
     )
@@ -452,13 +516,13 @@ def main(extension_root, config, argv=None) -> int:
         return EXIT_USAGE
 
     root = Path(extension_root).resolve()
+    if args.uninstall:
+        return _uninstall(root, config, args)
     desired = _destinations(root, config, args.scope)
     name = config.get("name") or "extension"
     run = Run(root, _dest_root(args.scope), name, dry=args.dry_run)
     if args.check:
         return run_check(run, desired)
-    if args.uninstall:
-        return run_uninstall(run, desired)
     return run_install(run, desired, prune=not args.no_prune)
 
 

@@ -127,7 +127,13 @@ elsewhere — is not managed and is never removed or overwritten.
   mode.
 - **Uninstall** (`--uninstall`): back up and remove every managed link.
   Links already gone are reported `absent`. Non-managed paths are refused
-  with a non-zero exit.
+  with a non-zero exit. Without `--global`, the project scope is the target;
+  when the extension is not installed there, the installer looks in the
+  global scope and, finding it, lists what would go and asks once:
+  "uninstall from the global scope? [Y/n]" — an empty answer or `y` proceeds,
+  anything else aborts without removing. A session without a terminal on
+  stdin is refused instead of prompted, with a pointer to `--yes` (confirm
+  without asking) or `--global` (target the global scope outright).
 - **Check** (`--check`): verify the destinations against the configuration
   and change nothing; exit non-zero and print the drift when the installed
   state differs from what a fresh install would produce. This is what CI

@@ -29,28 +29,41 @@ def check(condition, label) -> None:
     print(f"  {status}  {label}")
 
 
-def run(root, config, argv, home=None, extra_env=None, cwd=None):
-    """Run installer.main with a controlled environment; returns (code, output)."""
-    old_env = os.environ.copy()
-    old_cwd = os.getcwd()
+class _FakeTty(io.StringIO):
+    def isatty(self) -> bool:
+        return True
+
+
+def _apply_env(home, extra_env) -> None:
     for key in ("CLAUDE_HOME", "SKILLS_DIR", "RULES_DIR", "COMMANDS_DIR"):
         os.environ.pop(key, None)
     if home is not None:
         os.environ["CLAUDE_HOME"] = str(home)
     for key, value in (extra_env or {}).items():
         os.environ[key] = str(value)
+
+
+def run(root, config, argv, home=None, extra_env=None, cwd=None, stdin_text=None, tty=False):
+    """Run installer.main with a controlled environment; returns (code, output)."""
+    old_env = os.environ.copy()
+    old_cwd = os.getcwd()
+    old_stdin = sys.stdin
+    _apply_env(home, extra_env)
     if cwd is not None:
         os.chdir(cwd)
+    if stdin_text is not None:
+        sys.stdin = _FakeTty(stdin_text) if tty else io.StringIO(stdin_text)
     try:
         out = io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+        err = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             try:
                 code = installer.main(extension_root=root, config=config, argv=argv)
             except SystemExit as exit_code:  # argparse --version/--help
                 code = exit_code.code
-                out.seek(0, os.SEEK_END)
-        return code, out.getvalue()
+        return code, out.getvalue() + err.getvalue()
     finally:
+        sys.stdin = old_stdin
         os.chdir(old_cwd)
         os.environ.clear()
         os.environ.update(old_env)
@@ -184,6 +197,82 @@ def test_skip_missing_source(base) -> None:
     check(not os.path.lexists(str(home / "rules" / "extra.md")), "no destination for skipped entry")
 
 
+def test_uninstall_project_default(base) -> None:
+    root, full, _partial = make_extension(base)
+    project = base / "project"
+    project.mkdir()
+    run(root, full, [], home=None, cwd=project)
+    code, out = run(root, full, [], home=None, cwd=project)
+    check(os.path.islink(str(project / ".claude" / "skills" / "demo")), "installed in project scope")
+    code, out = run(root, full, ["--uninstall"], home=None, cwd=project)
+    check(code == 0, "exit 0")
+    check("removed" in out, "project link removed")
+    check(not os.path.lexists(str(project / ".claude" / "skills" / "demo")), "project link gone")
+
+
+def test_uninstall_fallback_yes(base) -> None:
+    root, full, _partial = make_extension(base)
+    home = base / "home"
+    run(root, full, ["--global"], home=home)
+    code, out = run(root, full, ["--uninstall", "--yes"], home=home)
+    check(code == 0, "exit 0")
+    check("removed" in out, "global link removed via --yes fallback")
+    check(not os.path.lexists(str(home / "skills" / "demo")), "global link gone")
+
+
+def test_uninstall_fallback_confirm(base) -> None:
+    root, full, _partial = make_extension(base)
+    home = base / "home"
+    run(root, full, ["--global"], home=home)
+    code, out = run(root, full, ["--uninstall"], home=home, stdin_text="y\n", tty=True)
+    check(code == 0, "exit 0")
+    check("uninstall from the global scope? [Y/n]" in out, "prompt shown")
+    check(not os.path.lexists(str(home / "skills" / "demo")), "global link removed after confirm")
+
+
+def test_uninstall_fallback_decline(base) -> None:
+    root, full, _partial = make_extension(base)
+    home = base / "home"
+    run(root, full, ["--global"], home=home)
+    code, out = run(root, full, ["--uninstall"], home=home, stdin_text="n\n", tty=True)
+    check(code == 0, "declining is not an error")
+    check("aborted" in out, "abort reported")
+    check(os.path.islink(str(home / "skills" / "demo")), "global link kept")
+
+
+def test_uninstall_fallback_non_tty(base) -> None:
+    root, full, _partial = make_extension(base)
+    home = base / "home"
+    run(root, full, ["--global"], home=home)
+    code, out = run(root, full, ["--uninstall"], home=home, stdin_text="")
+    check(code != 0, "non-interactive run refused")
+    check("refusing" in out, "refusal explained")
+    check(os.path.islink(str(home / "skills" / "demo")), "global link kept")
+
+
+def test_uninstall_nothing_anywhere(base) -> None:
+    root, full, _partial = make_extension(base)
+    project = base / "project"
+    project.mkdir()
+    code, out = run(root, full, ["--uninstall"], home=None, cwd=project)
+    check(code == 0, "exit 0")
+    check("absent" in out, "absent reported")
+
+
+def test_uninstall_project_preferred(base) -> None:
+    root, full, _partial = make_extension(base)
+    project = base / "project"
+    project.mkdir()
+    home = base / "home"
+    run(root, full, [], cwd=project)
+    run(root, full, ["--global"], home=home)
+    code, out = run(root, full, ["--uninstall"], home=home, cwd=project, stdin_text="")
+    check(code == 0, "exit 0")
+    check("removed" in out, "project scope uninstalled without prompting")
+    check(not os.path.lexists(str(project / ".claude" / "skills" / "demo")), "project link gone")
+    check(os.path.islink(str(home / "skills" / "demo")), "global link untouched")
+
+
 def test_uninstall(base) -> None:
     root, full, _partial = make_extension(base)
     home = base / "home"
@@ -308,8 +397,12 @@ def main() -> int:
         tests = [test_fresh_install, test_reinstall_ok, test_replaced_with_backup,
                  test_wrong_managed_link, test_prune, test_dangling_prune_skip,
                  test_no_prune, test_skip_missing_source, test_uninstall,
-                 test_uninstall_refusal, test_local_override, test_dry_run,
-                 test_check, test_project_scope, test_env_overrides, test_validation]
+                 test_uninstall_project_default, test_uninstall_fallback_yes,
+                 test_uninstall_fallback_confirm, test_uninstall_fallback_decline,
+                 test_uninstall_fallback_non_tty, test_uninstall_nothing_anywhere,
+                 test_uninstall_project_preferred, test_uninstall_refusal,
+                 test_local_override, test_dry_run, test_check, test_project_scope,
+                 test_env_overrides, test_validation]
         for test in tests:
             scope = base / test.__name__
             scope.mkdir()
