@@ -36,7 +36,7 @@ class _FakeTty(io.StringIO):
 
 def _apply_env(home, extra_env) -> None:
     for key in ("CLAUDE_HOME", "SKILLS_DIR", "RULES_DIR", "COMMANDS_DIR",
-                "HOOKS_DIR", "PLUGINS_DIR"):
+                "HOOKS_DIR", "PLUGINS_DIR", "CLAUDE_MD_DIR"):
         os.environ.pop(key, None)
     if home is not None:
         os.environ["CLAUDE_HOME"] = str(home)
@@ -103,6 +103,41 @@ def make_extension(base) -> tuple:
     return root, full, partial
 
 # --- (tests are inserted here by the next edits) ---
+
+
+def test_claude_md_kind(base) -> None:
+    root, _full, _partial = make_extension(base)
+    memory = root / "CLAUDE.md"
+    memory.write_text("global memory\n", encoding="utf-8")
+    config = {
+        "entries": [{"kind": "claude-md", "source": "CLAUDE.md"}],
+    }
+    home = base / "home"
+    dest = home / "CLAUDE.md"
+    code, out = run(root, config, ["--global"], home=home)
+    check(code == 0, "claude-md install exit 0")
+    check("linked" in out, "claude-md entry linked")
+    check(os.path.islink(str(dest)) and os.readlink(str(dest)) == str(memory),
+          "claude-md link target is the destination root file")
+    code, out = run(root, config, ["--global", "--check"], home=home)
+    check(code == 0, "claude-md check passes after install")
+    check("no drift" in out, "claude-md check reports no drift")
+    os.unlink(str(dest))
+    dest.write_text("tampered\n", encoding="utf-8")
+    code, out = run(root, config, ["--global", "--check"], home=home)
+    check(code != 0, "claude-md check reports drift on a replaced destination")
+    run(root, config, ["--global"], home=home)
+    code, out = run(root, config, ["--global", "--uninstall"], home=home)
+    check(code == 0, "claude-md uninstall exit 0")
+    check("removed" in out, "claude-md link removed")
+    check(not os.path.lexists(str(dest)), "claude-md destination empty")
+    code, out = run(root, config, ["--global", "--uninstall"], home=home)
+    check(code == 0, "claude-md second uninstall exit 0")
+    check("absent" in out, "claude-md already uninstalled reported absent")
+    alt = base / "alt-home"
+    code, _out = run(root, config, ["--global"], home=home, extra_env={"CLAUDE_MD_DIR": alt})
+    check(code == 0, "claude-md install with CLAUDE_MD_DIR exit 0")
+    check(os.path.islink(str(alt / "CLAUDE.md")), "CLAUDE_MD_DIR honored")
 
 
 def test_hook_kind(base) -> None:
@@ -479,7 +514,7 @@ def main() -> int:
                  test_uninstall_project_preferred, test_uninstall_refusal,
                  test_local_override, test_dry_run, test_check, test_project_scope,
                  test_env_overrides, test_hook_kind, test_plugin_kind,
-                 test_validation]
+                 test_claude_md_kind, test_validation]
         for test in tests:
             scope = base / test.__name__
             scope.mkdir()

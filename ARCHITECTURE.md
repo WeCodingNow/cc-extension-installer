@@ -84,7 +84,8 @@ A kind maps to a category directory under the Claude home:
 `skill` → `skills/`, `rule` → `rules/`, `command` → `commands/`,
 `hook` → `hooks/`, `plugin` → `plugins/`, and so on — the table of kinds
 lives in the engine, and adding a kind means extending that table in one
-place.
+place. The `claude-md` kind has no category directory: its destination sits
+directly at the destination root.
 
 The `*.local.md` suffix is reserved for machine-local files. The
 configuration must not reference such a file, and the engine never installs,
@@ -95,7 +96,9 @@ backs up, or prunes one.
 The scope switch chooses the root the category directories sit under:
 
 - `--global` — `<claude-home>/`, i.e. `~/.claude` by default: a skill lands
-  at `~/.claude/skills/<name>`, a rule at `~/.claude/rules/<file>`.
+  at `~/.claude/skills/<name>`, a rule at `~/.claude/rules/<file>`, and a
+  `claude-md` entry at `~/.claude/<name>` — the memory file, named
+  `CLAUDE.md`.
 - no flag — the current directory, assumed to be a Claude-powered project:
   the same category directories under `./.claude`.
 
@@ -111,9 +114,12 @@ reinstalling.
 
 A kind whose category directory Claude Code scans installs completely with
 the symlink: a skill is loaded from `skills/`, a rule from `rules/`, a
-command from `commands/`. Kinds Claude Code loads by other means need wiring
-beyond the symlink; the engine lays the path down and reports it, and the
-wiring stays manual:
+command from `commands/`, and the memory file from
+`<claude-home>/CLAUDE.md` — the `claude-md` entry is the file itself, and
+the root-level link takes part in prune, check and uninstall like any other
+destination. Kinds Claude Code loads by other means need wiring beyond the
+symlink; the engine lays the path down and reports it, and the wiring stays
+manual:
 
 - `hook` — the entry installs the hook script, or a directory of scripts, at
   `hooks/<name>`, giving the settings file a path that does not depend on

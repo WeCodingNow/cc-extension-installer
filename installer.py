@@ -26,13 +26,15 @@ EXIT_USAGE = 2
 LOCAL_SUFFIX = ".local.md"
 
 # kind -> (category directory under the destination root, override env var).
-# Adding a kind means adding a row here and nothing else.
+# An empty directory name means the destination root itself. Adding a kind
+# means adding a row here and nothing else.
 KINDS = {
     "skill": ("skills", "SKILLS_DIR"),
     "rule": ("rules", "RULES_DIR"),
     "command": ("commands", "COMMANDS_DIR"),
     "hook": ("hooks", "HOOKS_DIR"),
     "plugin": ("plugins", "PLUGINS_DIR"),
+    "claude-md": ("", "CLAUDE_MD_DIR"),
 }
 
 # --- configuration ----------------------------------------------------------
