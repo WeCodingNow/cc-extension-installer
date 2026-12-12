@@ -31,6 +31,8 @@ KINDS = {
     "skill": ("skills", "SKILLS_DIR"),
     "rule": ("rules", "RULES_DIR"),
     "command": ("commands", "COMMANDS_DIR"),
+    "hook": ("hooks", "HOOKS_DIR"),
+    "plugin": ("plugins", "PLUGINS_DIR"),
 }
 
 # --- configuration ----------------------------------------------------------
@@ -474,7 +476,7 @@ def main(extension_root, config, argv=None) -> int:
     """
     parser = argparse.ArgumentParser(
         prog="install.py",
-        description="Install this extension into a Claude Code skills/rules"
+        description="Install this extension into a Claude Code extension"
                     " layout via symlinks.",
     )
     parser.add_argument(

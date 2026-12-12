@@ -35,7 +35,8 @@ class _FakeTty(io.StringIO):
 
 
 def _apply_env(home, extra_env) -> None:
-    for key in ("CLAUDE_HOME", "SKILLS_DIR", "RULES_DIR", "COMMANDS_DIR"):
+    for key in ("CLAUDE_HOME", "SKILLS_DIR", "RULES_DIR", "COMMANDS_DIR",
+                "HOOKS_DIR", "PLUGINS_DIR"):
         os.environ.pop(key, None)
     if home is not None:
         os.environ["CLAUDE_HOME"] = str(home)
@@ -102,6 +103,81 @@ def make_extension(base) -> tuple:
     return root, full, partial
 
 # --- (tests are inserted here by the next edits) ---
+
+
+def test_hook_kind(base) -> None:
+    root, _full, _partial = make_extension(base)
+    script = root / "scripts" / "on-stop.sh"
+    script.parent.mkdir()
+    script.write_text("#!/bin/sh\necho stopped\n", encoding="utf-8")
+    config = {
+        "name": "demo",
+        "entries": [{"kind": "hook", "source": "scripts/on-stop.sh", "name": "on-stop.sh"}],
+    }
+    home = base / "home"
+    dest = home / "hooks" / "on-stop.sh"
+    code, out = run(root, config, ["--global"], home=home)
+    check(code == 0, "hook install exit 0")
+    check("linked" in out, "hook entry linked")
+    check(os.path.islink(str(dest)) and os.readlink(str(dest)) == str(script),
+          "hook link target")
+    code, out = run(root, config, ["--global", "--check"], home=home)
+    check(code == 0, "hook check passes after install")
+    check("no drift" in out, "hook check reports no drift")
+    os.unlink(str(dest))
+    dest.write_text("tampered\n", encoding="utf-8")
+    code, out = run(root, config, ["--global", "--check"], home=home)
+    check(code != 0, "hook check reports drift on a replaced destination")
+    run(root, config, ["--global"], home=home)
+    code, out = run(root, config, ["--global", "--uninstall"], home=home)
+    check(code == 0, "hook uninstall exit 0")
+    check("removed" in out, "hook link removed")
+    check(not os.path.lexists(str(dest)), "hook destination empty")
+    code, out = run(root, config, ["--global", "--uninstall"], home=home)
+    check(code == 0, "hook second uninstall exit 0")
+    check("absent" in out, "hook already uninstalled reported absent")
+    alt = base / "alt-hooks"
+    code, _out = run(root, config, ["--global"], home=home, extra_env={"HOOKS_DIR": alt})
+    check(code == 0, "hook install with HOOKS_DIR exit 0")
+    check(os.path.islink(str(alt / "on-stop.sh")), "HOOKS_DIR honored")
+
+
+def test_plugin_kind(base) -> None:
+    root, _full, _partial = make_extension(base)
+    (root / ".claude-plugin").mkdir()
+    (root / ".claude-plugin" / "plugin.json").write_text('{"name": "demo"}\n', encoding="utf-8")
+    config = {
+        "name": "demo",
+        "entries": [{"kind": "plugin", "source": ".", "name": "demo-plugin"}],
+    }
+    home = base / "home"
+    dest = home / "plugins" / "demo-plugin"
+    code, out = run(root, config, ["--global"], home=home)
+    check(code == 0, "plugin install exit 0")
+    check("linked" in out, "plugin entry linked")
+    check(os.path.islink(str(dest)) and os.readlink(str(dest)) == str(root),
+          "plugin link target")
+    check(os.path.isfile(str(dest / ".claude-plugin" / "plugin.json")),
+          "plugin root reachable through the link")
+    code, out = run(root, config, ["--global", "--check"], home=home)
+    check(code == 0, "plugin check passes after install")
+    check("no drift" in out, "plugin check reports no drift")
+    os.unlink(str(dest))
+    dest.write_text("tampered\n", encoding="utf-8")
+    code, out = run(root, config, ["--global", "--check"], home=home)
+    check(code != 0, "plugin check reports drift on a replaced destination")
+    run(root, config, ["--global"], home=home)
+    code, out = run(root, config, ["--global", "--uninstall"], home=home)
+    check(code == 0, "plugin uninstall exit 0")
+    check("removed" in out, "plugin link removed")
+    check(not os.path.lexists(str(dest)), "plugin destination empty")
+    code, out = run(root, config, ["--global", "--uninstall"], home=home)
+    check(code == 0, "plugin second uninstall exit 0")
+    check("absent" in out, "plugin already uninstalled reported absent")
+    alt = base / "alt-plugins"
+    code, _out = run(root, config, ["--global"], home=home, extra_env={"PLUGINS_DIR": alt})
+    check(code == 0, "plugin install with PLUGINS_DIR exit 0")
+    check(os.path.islink(str(alt / "demo-plugin")), "PLUGINS_DIR honored")
 
 
 def test_fresh_install(base) -> None:
@@ -402,7 +478,8 @@ def main() -> int:
                  test_uninstall_fallback_non_tty, test_uninstall_nothing_anywhere,
                  test_uninstall_project_preferred, test_uninstall_refusal,
                  test_local_override, test_dry_run, test_check, test_project_scope,
-                 test_env_overrides, test_validation]
+                 test_env_overrides, test_hook_kind, test_plugin_kind,
+                 test_validation]
         for test in tests:
             scope = base / test.__name__
             scope.mkdir()

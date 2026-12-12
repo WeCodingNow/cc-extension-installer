@@ -81,9 +81,10 @@ raise SystemExit(installer.main(extension_root=Path(__file__).resolve().parent, 
 ```
 
 A kind maps to a category directory under the Claude home:
-`skill` → `skills/`, `rule` → `rules/`, `command` → `commands/`, and so on —
-the table of kinds lives in the engine, and adding a kind means extending
-that table in one place.
+`skill` → `skills/`, `rule` → `rules/`, `command` → `commands/`,
+`hook` → `hooks/`, `plugin` → `plugins/`, and so on — the table of kinds
+lives in the engine, and adding a kind means extending that table in one
+place.
 
 The `*.local.md` suffix is reserved for machine-local files. The
 configuration must not reference such a file, and the engine never installs,
@@ -105,6 +106,28 @@ apply in both scopes and exist so a test run can target a scratch directory.
 A destination is a symlink into the extension repo, never a copy: the repo
 stays the single source, and an edit there takes effect without
 reinstalling.
+
+### What a kind's entry installs
+
+A kind whose category directory Claude Code scans installs completely with
+the symlink: a skill is loaded from `skills/`, a rule from `rules/`, a
+command from `commands/`. Kinds Claude Code loads by other means need wiring
+beyond the symlink; the engine lays the path down and reports it, and the
+wiring stays manual:
+
+- `hook` — the entry installs the hook script, or a directory of scripts, at
+  `hooks/<name>`, giving the settings file a path that does not depend on
+  where the extension repo lives. Claude Code fires a hook only when a
+  matching entry exists in a settings file: `hooks.<Event>` in
+  `settings.json` (global) or `settings.local.json` (project), with
+  `command` set to the installed path. Adding that entry is the remaining
+  manual step.
+- `plugin` — the entry installs the plugin root, the directory carrying
+  `.claude-plugin/plugin.json`, at `plugins/<name>`. Claude Code loads
+  plugins through a marketplace plus its registry files under `plugins/`
+  (`known_marketplaces.json`, `installed_plugins.json`), which the engine
+  never writes. Registering a marketplace whose entries point at the
+  installed path, and enabling the plugin, are the remaining manual steps.
 
 ## Run behavior
 
